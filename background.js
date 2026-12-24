@@ -93,19 +93,45 @@ chrome.contextMenus.onClicked.addListener((info) => {
   }
 });
 
+// Run the extraction in the page. Errors are i18n keys (or raw exception messages).
+async function getSubtitles(tabId, videoId) {
+  let data;
+  // Each run waits up to 20 s for an ad to finish. Repeating short runs (instead of
+  // one long one) keeps the service worker from being killed as idle.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: extractSubtitlesWithPOToken,
+      args: [videoId],
+    });
+    data = results?.[0]?.result;
+    if (data?.error !== "errorAdPlaying") break;
+  }
+
+  if (!data || data.error) {
+    const error = data?.error || "errorSubtitleFetch";
+    throw new Error(chrome.i18n.getMessage(error) || error);
+  }
+  return data;
+}
+
+function formatSubtitles(segments, timestamps) {
+  return timestamps
+    ? formatWithTimestamps(segments, 20)
+    : segments.map((s) => s.text).join(" ");
+}
+
+// Subtitles only, for copying to the clipboard (the caller writes the clipboard)
+async function getSubtitlesText(tabId, videoId) {
+  const data = await getSubtitles(tabId, videoId);
+  const { ytTimestamps } = await chrome.storage.local.get(["ytTimestamps"]);
+  return formatSubtitles(data.segments, ytTimestamps || false);
+}
+
 // Core: extract subtitles, build prompt, open AI
 async function summarizeVideo(tabId, videoId, tabTitle, templateId) {
-  const results = await chrome.scripting.executeScript({
-    target: { tabId },
-    world: "MAIN",
-    func: extractSubtitlesWithPOToken,
-    args: [videoId],
-  });
-
-  const data = results?.[0]?.result;
-  if (!data || data.error) {
-    throw new Error(data?.error || "Failed to extract subtitles");
-  }
+  const data = await getSubtitles(tabId, videoId);
 
   const settings = await chrome.storage.local.get([
     "ytAiService",
@@ -126,9 +152,7 @@ async function summarizeVideo(tabId, videoId, tabTitle, templateId) {
     if (found) template = found.prompt;
   }
 
-  const subtitlesText = timestamps
-    ? formatWithTimestamps(data.segments, 20)
-    : data.segments.map((s) => s.text).join(" ");
+  const subtitlesText = formatSubtitles(data.segments, timestamps);
 
   const title = (tabTitle || "").replace(" - YouTube", "").trim() || "Unknown";
   const prompt = template
@@ -166,24 +190,54 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .catch((err) => sendResponse({ error: err.message }));
     return true;
   }
+
+  // From the YouTube button (sender.tab) or the popup (msg.tabId)
+  if (msg.action === "getSubtitles" && msg.videoId) {
+    getSubtitlesText(sender.tab?.id ?? msg.tabId, msg.videoId)
+      .then((text) => sendResponse({ text }))
+      .catch((err) => sendResponse({ error: err.message }));
+    return true;
+  }
 });
 
 // Runs in MAIN world on YouTube page
 function extractSubtitlesWithPOToken(videoId) {
   return (async () => {
-    try {
-      const player = document.querySelector("#movie_player");
-      if (!player || !player.getPlayerResponse) {
-        return { error: "YouTube player not found" };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const waitFor = async (check, timeoutMs) => {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const value = check();
+        if (value) return value;
+        if (Date.now() >= deadline) return null;
+        await sleep(50);
       }
+    };
 
-      const playerResponse = player.getPlayerResponse();
+    try {
+      // After in-page navigation the player may still hold the previous video
+      const player = await waitFor(
+        () =>
+          [...document.querySelectorAll("#movie_player, #shorts-player")].find(
+            (p) => p.getPlayerResponse?.()?.videoDetails?.videoId === videoId
+          ),
+        5000
+      );
+      if (!player) return { error: "errorPlayerNotFound" };
+
       const tracks =
-        playerResponse?.captions?.playerCaptionsTracklistRenderer
+        player.getPlayerResponse().captions?.playerCaptionsTracklistRenderer
           ?.captionTracks;
       if (!tracks || tracks.length === 0) {
-        return { error: "No subtitles available for this video" };
+        return { error: "errorNoSubtitles" };
       }
+
+      // The player ignores the CC button while an ad is playing
+      const adDone = await waitFor(
+        () => !player.classList.contains("ad-showing"),
+        20000
+      );
+      if (!adDone) return { error: "errorAdPlaying" };
 
       const userLang = navigator.language.slice(0, 2);
       const preferred =
@@ -198,57 +252,58 @@ function extractSubtitlesWithPOToken(videoId) {
         tracks.find((t) => t.languageCode === "en") ||
         tracks[0];
 
-      const ccButton =
-        document.querySelector(
-          ".ytp-chrome-bottom .ytp-chrome-controls .ytp-right-controls .ytp-subtitles-button"
-        ) || document.querySelector(".ytp-subtitles-button");
-
-      if (!ccButton) {
-        return { error: "CC button not found — subtitles not available" };
-      }
-
-      performance.clearResourceTimings();
-      ccButton.click();
-      ccButton.click();
-
-      let pot = null;
-      for (let i = 0; i <= 500; i += 50) {
-        await new Promise((r) => setTimeout(r, 50));
-        const entry = performance
-          .getEntriesByType("resource")
-          .filter((e) => e.name.includes("/api/timedtext?"))
-          .pop();
-        if (entry) {
-          try {
-            pot = new URL(entry.name).searchParams.get("pot");
-          } catch {}
-          if (pot) break;
+      const ccButton = player.querySelector(".ytp-subtitles-button");
+      const isOn = () =>
+        player.isSubtitlesOn
+          ? player.isSubtitlesOn()
+          : ccButton?.getAttribute("aria-pressed") === "true";
+      const setSubtitles = async (on) => {
+        if (isOn() === on) return;
+        if (ccButton) ccButton.click();
+        else player.toggleSubtitles?.();
+        await waitFor(() => isOn() === on, 500);
+      };
+      const findToken = () => {
+        for (const e of performance.getEntriesByType("resource").reverse()) {
+          if (!e.name.includes("/api/timedtext?")) continue;
+          const params = new URL(e.name).searchParams;
+          if (params.get("v") === videoId && params.get("pot")) {
+            return params.get("pot");
+          }
         }
+        return null;
+      };
+
+      // Subtitles must STAY on until the player sends its request; switching them
+      // off right away cancels it. They are intentionally left on afterwards.
+      let pot = null;
+      for (let attempt = 0; attempt < 3 && !pot; attempt++) {
+        await setSubtitles(false);
+        performance.clearResourceTimings();
+        await setSubtitles(true);
+        pot = await waitFor(findToken, 3000);
       }
 
-      if (!pot) {
-        return { error: "Could not capture PO token" };
-      }
+      if (!pot) return { error: "errorNoToken" };
 
-      const subtitleUrl = `${preferred.baseUrl}&pot=${pot}&c=WEB`;
-      const response = await fetch(subtitleUrl);
-      if (!response.ok) {
-        return { error: "Subtitle fetch failed: HTTP " + response.status };
+      const subtitleUrl = `${preferred.baseUrl}&pot=${encodeURIComponent(pot)}&c=WEB`;
+      let xml = "";
+      for (let attempt = 0; attempt < 3 && !xml.trim(); attempt++) {
+        if (attempt > 0) await sleep(500);
+        const response = await fetch(subtitleUrl);
+        if (response.ok) xml = await response.text();
       }
-
-      const xml = await response.text();
-      if (!xml || xml.trim().length === 0) {
-        return { error: "Empty subtitle response" };
-      }
+      if (!xml.trim()) return { error: "errorSubtitleFetch" };
 
       const segments = [];
       const regex = /<text\s+start="([^"]*)"[^>]*>([\s\S]*?)<\/text>/g;
       let match;
       while ((match = regex.exec(xml)) !== null) {
         const startSec = parseFloat(match[1]) || 0;
+        // &amp; first: YouTube double-escapes entities (&amp;#39;)
         const decoded = match[2]
-          .replace(/&#39;/g, "'")
           .replace(/&amp;/g, "&")
+          .replace(/&#39;/g, "'")
           .replace(/&lt;/g, "<")
           .replace(/&gt;/g, ">")
           .replace(/&quot;/g, '"')
@@ -257,9 +312,7 @@ function extractSubtitlesWithPOToken(videoId) {
         if (decoded) segments.push({ time: startSec, text: decoded });
       }
 
-      if (segments.length === 0) {
-        return { error: "No text in parsed subtitles" };
-      }
+      if (segments.length === 0) return { error: "errorSubtitleFetch" };
 
       return { segments, lang: preferred.languageCode };
     } catch (e) {

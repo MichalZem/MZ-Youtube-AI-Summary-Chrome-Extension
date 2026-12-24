@@ -20,6 +20,30 @@
   "buttonError": {
     "message": "Chyba"
   },
+  "copySubtitles": {
+    "message": "Kopírovat titulky"
+  },
+  "subtitlesCopied": {
+    "message": "Zkopírováno!"
+  },
+  "errorCopy": {
+    "message": "Nepodařilo se zkopírovat do schránky"
+  },
+  "errorPlayerNotFound": {
+    "message": "Přehrávač YouTube nenalezen"
+  },
+  "errorNoSubtitles": {
+    "message": "Video nemá titulky"
+  },
+  "errorAdPlaying": {
+    "message": "Počkej na konec reklamy a zkus to znovu"
+  },
+  "errorNoToken": {
+    "message": "Titulky se nepodařilo načíst z přehrávače"
+  },
+  "errorSubtitleFetch": {
+    "message": "Stažení titulků selhalo"
+  },
   "settingsTitle": {
     "message": "YouTube AI Shrnutí — Nastavení"
   },

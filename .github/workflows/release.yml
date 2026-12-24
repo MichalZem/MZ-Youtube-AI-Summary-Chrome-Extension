@@ -35,7 +35,7 @@ jobs:
         run: |
           zip -r "MZ-Youtube-AI-Summary-v${{ steps.version.outputs.version }}.zip" \
             manifest.json background.js inject.js youtube-button.js \
-            options.html options.js icon48.png icon128.png \
+            options.html options.js popup.html popup.js icon48.png icon128.png \
             _locales README.md
 
       - name: Create release

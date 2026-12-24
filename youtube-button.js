@@ -85,6 +85,9 @@
       #${DROPDOWN_ID} .dropdown-item:hover {
         background: #3a3a3a;
       }
+      #${DROPDOWN_ID} .dropdown-copy {
+        border-top: 1px solid #3a3a3a;
+      }
     `;
     document.head.appendChild(style);
 
@@ -132,6 +135,15 @@
       menu.appendChild(item);
     }
 
+    const copyItem = document.createElement("button");
+    copyItem.className = "dropdown-item dropdown-copy";
+    copyItem.textContent = "\ud83d\udccb " + chrome.i18n.getMessage("copySubtitles");
+    copyItem.addEventListener("click", () => {
+      closeDropdown();
+      copySubtitles();
+    });
+    menu.appendChild(copyItem);
+
     // Pause observer while inserting dropdown to prevent init() from removing it
     observer.disconnect();
     document.body.appendChild(menu);
@@ -154,38 +166,67 @@
     const data = await chrome.storage.local.get(["ytPromptTemplates"]);
     const templates = data.ytPromptTemplates;
 
-    if (!templates || templates.length <= 1) {
-      // Single template or none — send directly
-      sendSummarize(templates?.[0]?.id || null);
-    } else {
-      // Multiple templates — show dropdown
-      showDropdown(templates);
-    }
+    showDropdown(
+      templates?.length
+        ? templates
+        : [{ id: null, name: chrome.i18n.getMessage("templateDefaultName") }]
+    );
   }
 
-  async function sendSummarize(templateId) {
+  function sendSummarize(templateId) {
+    return runAction({ action: "summarize", templateId });
+  }
+
+  function copySubtitles() {
+    return runAction({ action: "getSubtitles" }, (response) => {
+      copyToClipboard(response.text);
+      return "\u2705 " + chrome.i18n.getMessage("subtitlesCopied");
+    });
+  }
+
+  // execCommand + "clipboardWrite" permission works even when the click is too old
+  // for navigator.clipboard (e.g. after waiting for an ad to finish)
+  function copyToClipboard(text) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (!ok) throw new Error(chrome.i18n.getMessage("errorCopy"));
+  }
+
+  // Sends a message to background and shows progress on the button.
+  // onSuccess may return a text to show briefly.
+  async function runAction(message, onSuccess) {
     const btn = document.getElementById(BUTTON_ID);
     const videoId = getVideoId();
     if (!videoId) return;
 
-    const originalText = btn.textContent;
+    const label = chrome.i18n.getMessage("buttonLabel") || "AI Summary";
+    const showBriefly = (text, title, ms) => {
+      btn.textContent = text;
+      btn.title = title;
+      setTimeout(() => {
+        if (btn.classList.contains("loading")) return;
+        btn.textContent = "\u2728 " + label;
+        btn.title = label;
+      }, ms);
+    };
+
     btn.classList.add("loading");
     btn.textContent = "\u23f3 " + (chrome.i18n.getMessage("buttonLoading") || "Loading...");
 
     try {
-      const response = await chrome.runtime.sendMessage({
-        action: "summarize",
-        videoId,
-        templateId,
-      });
+      const response = await chrome.runtime.sendMessage({ ...message, videoId });
       if (response?.error) {
         throw new Error(response.error);
       }
-      btn.textContent = originalText;
+      showBriefly(onSuccess?.(response) || "\u2728 " + label, label, 2000);
     } catch (err) {
       console.error("YT Summary:", err);
-      btn.textContent = "\u274c " + (chrome.i18n.getMessage("buttonError") || "Error");
-      setTimeout(() => (btn.textContent = originalText), 2000);
+      showBriefly("\u274c " + err.message, err.message, 4000);
     } finally {
       btn.classList.remove("loading");
     }

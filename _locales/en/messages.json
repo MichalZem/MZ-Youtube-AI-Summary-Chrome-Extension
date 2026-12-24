@@ -20,6 +20,30 @@
   "buttonError": {
     "message": "Error"
   },
+  "copySubtitles": {
+    "message": "Copy subtitles"
+  },
+  "subtitlesCopied": {
+    "message": "Copied!"
+  },
+  "errorCopy": {
+    "message": "Could not copy to clipboard"
+  },
+  "errorPlayerNotFound": {
+    "message": "YouTube player not found"
+  },
+  "errorNoSubtitles": {
+    "message": "This video has no subtitles"
+  },
+  "errorAdPlaying": {
+    "message": "Wait for the ad to finish and try again"
+  },
+  "errorNoToken": {
+    "message": "Could not load subtitles from the player"
+  },
+  "errorSubtitleFetch": {
+    "message": "Subtitle download failed"
+  },
   "settingsTitle": {
     "message": "YouTube AI Summary — Settings"
   },

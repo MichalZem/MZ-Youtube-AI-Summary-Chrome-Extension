@@ -21,13 +21,14 @@ Rozšíření přidá na YouTube stránku zelené tlačítko **"✨ AI Summary"*
 3. Otevře novou záložku s vybranou AI službou (ChatGPT, Claude, Gemini nebo Grok)
 4. Vloží prompt do textového pole a automaticky odešle
 
-Alternativně lze použít **ikonu rozšíření v toolbaru Chrome** (klik = popup s výběrem šablony, nebo přímé spuštění při jedné šabloně).
+Alternativně lze použít **ikonu rozšíření v toolbaru Chrome** (klik = popup se stejnou nabídkou).
 
 ### Funkce
 
 - **Výběr AI služby** — ChatGPT, Claude, Gemini, Grok
 - **Více pojmenovaných šablon** — vytváření, přejmenování a mazání promptových šablon v nastavení
-- **Výběr šablony při použití** — při 2+ šablonách se zobrazí dropdown/popup pro výběr; při jedné šabloně se spustí rovnou
+- **Výběr šablony při použití** — po kliknutí se zobrazí nabídka šablon
+- **Kopírování titulků** — položka nabídky, která jen zkopíruje titulky do schránky
 - **Editovatelný prompt** — plně přizpůsobitelná šablona s placeholdery
 - **Časové značky** — volitelné seskupení titulků po ~20 sekundách ve formátu `[01:30] text`
 - **Inteligentní dělení** — při zapnutých značkách se text zalamuje na konci vět
@@ -64,7 +65,7 @@ Pravý klik na ikonu rozšíření v toolbaru → **Settings**:
 
 YouTube od roku 2025 vyžaduje **PO Token** (Proof of Origin) pro přístup k titulkům přes timedtext API. Rozšíření tento token získá chytrým trikem:
 
-1. Dvakrát klikne na CC tlačítko přehrávače (zapne/vypne titulky)
+1. Zapne titulky v přehrávači (a nechá je zapnuté)
 2. YouTube přehrávač sám stáhne titulky s platným PO tokenem
 3. Rozšíření zachytí URL tohoto requestu z `performance.getEntriesByType("resource")`
 4. Extrahuje `pot` parametr a použije ho pro vlastní stažení titulků
@@ -87,13 +88,14 @@ The extension adds a green **"✨ AI Summary"** button to YouTube pages (next to
 3. Opens a new tab with the selected AI service (ChatGPT, Claude, Gemini, or Grok)
 4. Pastes the prompt into the input field and submits it automatically
 
-Alternatively, use the **extension toolbar icon** (click = popup with template selection, or direct trigger with a single template).
+Alternatively, use the **extension toolbar icon** (click = popup with the same menu).
 
 ### Features
 
 - **AI service selection** — ChatGPT, Claude, Gemini, Grok
 - **Multiple named templates** — create, rename, and delete prompt templates in settings
-- **Template selection on use** — with 2+ templates, a dropdown/popup lets you choose; with one template it triggers directly
+- **Template selection on use** — clicking opens a menu of templates
+- **Copy subtitles** — a menu item that just copies the subtitles to the clipboard
 - **Editable prompt** — fully customizable template with placeholders
 - **Timestamps** — optional subtitle grouping in ~20-second chunks as `[01:30] text`
 - **Smart splitting** — when timestamps are enabled, text breaks at sentence boundaries
@@ -130,7 +132,7 @@ Right-click the extension icon in the toolbar → **Settings**:
 
 Since 2025, YouTube requires a **PO Token** (Proof of Origin) to access subtitles via the timedtext API. The extension obtains this token using a clever technique:
 
-1. Clicks the CC button on the player twice (toggles subtitles on/off)
+1. Turns subtitles on in the player (and leaves them on)
 2. The YouTube player itself fetches subtitles with a valid PO token
 3. The extension captures the request URL from `performance.getEntriesByType("resource")`
 4. Extracts the `pot` parameter and uses it to fetch the subtitles independently

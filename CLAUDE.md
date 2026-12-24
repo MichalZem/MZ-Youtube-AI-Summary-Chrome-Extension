@@ -8,20 +8,23 @@ Chrome Manifest V3 extension that extracts YouTube video subtitles and sends the
 
 ### Entry points
 - **background.js** — Service worker. Handles messages from YouTube button and popup (`chrome.runtime.onMessage`), context menu, subtitle extraction via `chrome.scripting.executeScript`, and prompt building.
-- **popup.html / popup.js** — Toolbar popup. On YouTube video page: shows template list if 2+ templates, or auto-triggers summarization with single template. On non-YouTube page: shows error.
-- **youtube-button.js** — Content script on `youtube.com`. Injects "AI Summary" button next to voice search. With 1 template sends directly; with 2+ templates shows dropdown menu. Sends `{ action: "summarize", videoId, templateId }` message to background.
+- **popup.html / popup.js** — Toolbar popup. On YouTube video page: always shows the template list plus "Copy subtitles". On non-YouTube page: shows error.
+- **youtube-button.js** — Content script on `youtube.com`. Injects "AI Summary" button next to voice search. Click always shows a dropdown with all templates plus "Copy subtitles". Sends `{ action: "summarize", videoId, templateId }` or `{ action: "getSubtitles", videoId }` to background; for the latter background returns `{ text }` and the caller (button or popup) writes the clipboard.
 - **inject.js** — Content script on AI service pages (ChatGPT, Claude, Gemini, Grok). Reads prompt from `chrome.storage.local`, inserts into input field, clicks send.
 - **options.html / options.js** — Settings page. Auto-saves on every change (no save button). Manages multiple named prompt templates (add, rename, delete). Opened via right-click context menu on extension icon.
 
 ### Critical: PO Token extraction
 YouTube requires a Proof of Origin token for timedtext API since 2025. The extraction works by:
 1. `extractSubtitlesWithPOToken()` runs in **MAIN world** (not isolated) via `chrome.scripting.executeScript({ world: "MAIN" })`
-2. Clears `performance.clearResourceTimings()`
-3. Clicks CC button twice (on/off) to trigger YouTube's own subtitle fetch
-4. Polls `performance.getEntriesByType("resource")` for `/api/timedtext?` entries
-5. Extracts `pot` parameter from the captured URL
+2. Waits until the player holds the requested `videoId` and no ad is playing (`ad-showing` class; the CC button does nothing during ads). An ad longer than 20 s returns `errorAdPlaying` and `getSubtitles()` in background retries
+3. Turns subtitles off if they are on, clears `performance.clearResourceTimings()`, turns them on and **leaves them on** until the request appears
+4. Polls `performance.getEntriesByType("resource")` for a `/api/timedtext?` entry of this video and extracts its `pot` parameter (up to 3 attempts)
+5. Leaves subtitles on afterwards (intentional, do not restore the original state)
 6. Fetches subtitles with `baseUrl + &pot={token}&c=WEB`
 
+Extraction errors are returned as i18n keys (`error*`) and translated in background.
+
+**Do NOT toggle CC on and off back-to-back** — when subtitles start off, YouTube never sends the request.
 **Do NOT try to fetch timedtext URLs without a PO token** — YouTube returns 200 with empty body.
 **Do NOT use DOMParser on YouTube** — Trusted Types policy blocks it. Use regex for XML parsing.
 **Do NOT fetch timedtext from background service worker** — YouTube's session-bound tokens won't work outside page context.
@@ -74,11 +77,13 @@ When timestamps are enabled, subtitles are grouped in ~20-second chunks with sen
 
 ## Testing checklist
 
-- [ ] Toolbar icon click on YouTube video (1 template) → auto-triggers summarization
-- [ ] Toolbar icon click on YouTube video (2+ templates) → shows popup with template list
+- [ ] Toolbar icon click on YouTube video → shows popup with templates and "Copy subtitles"
 - [ ] Toolbar icon click on non-YouTube page → shows error in popup
-- [ ] YouTube page button click (1 template) → sends directly without dropdown
-- [ ] YouTube page button click (2+ templates) → shows dropdown menu with template names
+- [ ] YouTube page button click → shows dropdown with templates and "Copy subtitles"
+- [ ] "Copy subtitles" (button and popup) → subtitles in clipboard, respects timestamps setting
+- [ ] Subtitles off in player → extraction works, subtitles stay on afterwards
+- [ ] Subtitles on in player → extraction works, subtitles stay on
+- [ ] Click during an ad → waits for the ad to end, then works
 - [ ] Click outside dropdown → closes dropdown
 - [ ] Navigation to another video → closes dropdown
 - [ ] Right-click icon → "Settings" opens options page
@@ -92,7 +97,7 @@ When timestamps are enabled, subtitles are grouped in ~20-second chunks with sen
 - [ ] Options: edit prompt textarea → saved after 500ms
 - [ ] Options: reset prompt → restores localized default for selected template
 - [ ] Upgrade from old version with custom prompt → migrates as 2nd template
-- [ ] Video without subtitles → shows "ERR" badge
+- [ ] Video without subtitles → shows error on the button / in popup
 - [ ] Each AI service (ChatGPT, Claude, Gemini, Grok) → prompt inserted and sent
 - [ ] Timestamps on → `[MM:SS]` format with ~20s grouping
 - [ ] Czech Chrome → Czech UI strings and default prompt

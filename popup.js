@@ -24,21 +24,47 @@
   const data = await chrome.storage.local.get(["ytPromptTemplates"]);
   const templates = data.ytPromptTemplates;
 
-  if (!templates || templates.length <= 1) {
-    // Single template — trigger immediately and close
-    triggerSummarize(tab.id, videoId, templates?.[0]?.id || null);
-    return;
-  }
+  const items = templates?.length
+    ? templates
+    : [{ id: null, name: chrome.i18n.getMessage("templateDefaultName") }];
 
-  // Multiple templates — show list
-  for (const t of templates) {
+  for (const t of items) {
+    addItem(t.name, () => triggerSummarize(tab.id, videoId, t.id));
+  }
+  addItem("\ud83d\udccb " + chrome.i18n.getMessage("copySubtitles"), copySubtitles)
+    .classList.add("copy-item");
+
+  function addItem(label, onClick) {
     const btn = document.createElement("button");
     btn.className = "template-item";
-    btn.textContent = t.name;
-    btn.addEventListener("click", () => {
-      triggerSummarize(tab.id, videoId, t.id);
-    });
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
     content.appendChild(btn);
+    return btn;
+  }
+
+  function showStatus(type, text) {
+    const div = document.createElement("div");
+    div.className = "status " + type;
+    div.textContent = text;
+    content.replaceChildren(div);
+  }
+
+  async function copySubtitles() {
+    showStatus("loading", chrome.i18n.getMessage("buttonLoading"));
+    try {
+      const response = await chrome.runtime.sendMessage({
+        action: "getSubtitles",
+        tabId: tab.id,
+        videoId,
+      });
+      if (response?.error) throw new Error(response.error);
+      await navigator.clipboard.writeText(response.text);
+      showStatus("loading", "\u2705 " + chrome.i18n.getMessage("subtitlesCopied"));
+      setTimeout(() => window.close(), 1000);
+    } catch (err) {
+      showStatus("error", chrome.i18n.getMessage("buttonError") + ": " + err.message);
+    }
   }
 
   async function triggerSummarize(tabId, videoId, templateId) {
